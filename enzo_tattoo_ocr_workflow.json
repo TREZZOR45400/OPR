@@ -1,0 +1,770 @@
+{
+  "name": "EnzoTattoo - OCR Fiches Piercing → CRM",
+  "nodes": [
+    {
+      "id": "n1-trigger",
+      "name": "📸 Telegram: Nouvelle Photo",
+      "type": "n8n-nodes-base.telegramTrigger",
+      "typeVersion": 1.1,
+      "position": [200, 400],
+      "webhookId": "enzo-tattoo-webhook-001",
+      "parameters": {
+        "updates": ["message"],
+        "additionalFields": {}
+      },
+      "credentials": {
+        "telegramApi": {
+          "id": "REPLACE_WITH_YOUR_TELEGRAM_CRED_ID",
+          "name": "EnzoTattoo Telegram Bot"
+        }
+      },
+      "notes": "SETUP: Créer credential 'EnzoTattoo Telegram Bot' avec votre Bot Token Telegram"
+    },
+    {
+      "id": "n2-if-photo",
+      "name": "🔍 A une photo?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [440, 400],
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{ $json.message.photo ? 'oui' : 'non' }}",
+              "value2": "oui"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "n3-no-photo",
+      "name": "❌ Pas de photo - Notif",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [680, 600],
+      "parameters": {
+        "resource": "message",
+        "operation": "sendMessage",
+        "chatId": "={{ $json.message.chat.id }}",
+        "text": "❌ Pas de photo détectée.\n\nEnvoyez une photo de la fiche client piercing pour l'extraire dans le CRM.\n\n💡 Conseil: Photo nette, bien éclairée, texte lisible.",
+        "additionalFields": {}
+      },
+      "credentials": {
+        "telegramApi": {
+          "id": "REPLACE_WITH_YOUR_TELEGRAM_CRED_ID",
+          "name": "EnzoTattoo Telegram Bot"
+        }
+      }
+    },
+    {
+      "id": "n4-set-fileid",
+      "name": "📂 Extraire File ID Photo",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [680, 400],
+      "parameters": {
+        "mode": "manual",
+        "duplicateItem": false,
+        "assignments": {
+          "assignments": [
+            {
+              "id": "a-file-id",
+              "name": "file_id",
+              "value": "={{ $json.message.photo[$json.message.photo.length - 1].file_id }}",
+              "type": "string"
+            },
+            {
+              "id": "a-chat-id",
+              "name": "chat_id",
+              "value": "={{ $json.message.chat.id }}",
+              "type": "string"
+            },
+            {
+              "id": "a-tg-user",
+              "name": "telegram_user",
+              "value": "={{ $json.message.from.first_name || 'Inconnu' }}",
+              "type": "string"
+            },
+            {
+              "id": "a-msg-id",
+              "name": "message_id",
+              "value": "={{ $json.message.message_id }}",
+              "type": "number"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "n5-getfile",
+      "name": "🔗 Telegram: getFile API",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [920, 400],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "parameters": {
+        "method": "GET",
+        "url": "=https://api.telegram.org/bot{{ $vars.TELEGRAM_BOT_TOKEN }}/getFile",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "file_id",
+              "value": "={{ $json.file_id }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "notes": "SETUP: Ajouter variable n8n TELEGRAM_BOT_TOKEN dans Settings > Variables"
+    },
+    {
+      "id": "n6-build-url",
+      "name": "🌐 Construire URL Download",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [1160, 400],
+      "parameters": {
+        "mode": "manual",
+        "duplicateItem": false,
+        "assignments": {
+          "assignments": [
+            {
+              "id": "a-dl-url",
+              "name": "download_url",
+              "value": "=https://api.telegram.org/file/bot{{ $vars.TELEGRAM_BOT_TOKEN }}/{{ $json.result.file_path }}",
+              "type": "string"
+            },
+            {
+              "id": "a-chat-id-2",
+              "name": "chat_id",
+              "value": "={{ $('📂 Extraire File ID Photo').item.json.chat_id }}",
+              "type": "string"
+            },
+            {
+              "id": "a-tg-user-2",
+              "name": "telegram_user",
+              "value": "={{ $('📂 Extraire File ID Photo').item.json.telegram_user }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "n7-download",
+      "name": "⬇️ Telecharger Photo Telegram",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1400, 400],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $json.download_url }}",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "file",
+              "outputPropertyName": "photo_binary"
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "n8-base64",
+      "name": "🔄 Base64 + Requête Vision",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1640, 400],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// ===== CONVERSION BASE64 + CONSTRUCTION REQUÊTE VISION API =====\nconst item = $input.all()[0];\n\n// Vérifier les données binaires\nif (!item.binary || !item.binary.photo_binary) {\n  throw new Error('❌ Données binaires manquantes. Vérifier le téléchargement Telegram.');\n}\n\nconst binaryData = item.binary.photo_binary;\n\n// La donnée est déjà en base64 dans n8n binary\nconst base64Image = binaryData.data;\nconst mimeType = binaryData.mimeType || 'image/jpeg';\n\nconsole.log(`📸 Photo téléchargée: ${binaryData.fileName || 'photo'} (${Math.round((binaryData.fileSize || 0) / 1024)} KB)`);\n\n// Construire la requête Google Vision API\nconst visionRequest = {\n  requests: [{\n    image: {\n      content: base64Image\n    },\n    features: [{\n      type: 'TEXT_DETECTION',\n      maxResults: 1\n    }],\n    imageContext: {\n      languageHints: ['fr']\n    }\n  }]\n};\n\nreturn [{\n  json: {\n    base64_image: base64Image,\n    mime_type: mimeType,\n    vision_request: JSON.stringify(visionRequest),\n    chat_id: item.json.chat_id,\n    telegram_user: item.json.telegram_user,\n    download_url: item.json.download_url\n  }\n}];"
+      }
+    },
+    {
+      "id": "n9-vision",
+      "name": "👁️ Google Vision OCR",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1880, 400],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "onError": "continueErrorOutput",
+      "parameters": {
+        "method": "POST",
+        "url": "=https://vision.googleapis.com/v1/images:annotate?key={{ $vars.GOOGLE_VISION_API_KEY }}",
+        "sendBody": true,
+        "contentType": "json",
+        "body": "={{ $json.vision_request }}",
+        "options": {}
+      },
+      "notes": "SETUP: Ajouter variable n8n GOOGLE_VISION_API_KEY dans Settings > Variables\nGratuit: 1000 images/mois - console.cloud.google.com"
+    },
+    {
+      "id": "n10-extract-text",
+      "name": "📝 Texte OCR + Requête Groq",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [2120, 400],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// ===== EXTRACTION TEXTE OCR + CONSTRUCTION REQUÊTE GROQ =====\nconst item = $input.all()[0];\nconst visionResponse = item.json;\n\n// Vérification erreur Vision API\nif (!visionResponse.responses || !visionResponse.responses[0]) {\n  throw new Error('❌ Réponse Vision API invalide: ' + JSON.stringify(visionResponse));\n}\n\nconst response = visionResponse.responses[0];\n\n// Vérifier erreur dans la réponse individuelle\nif (response.error) {\n  throw new Error(`❌ Erreur Vision API [${response.error.code}]: ${response.error.message}`);\n}\n\n// Vérifier présence de texte\nif (!response.textAnnotations || response.textAnnotations.length === 0) {\n  throw new Error('❌ Aucun texte détecté dans la photo. Vérifiez: qualité image, orientation, éclairage.');\n}\n\nconst fullText = response.textAnnotations[0].description;\nconst lines = fullText.split('\\n').filter(l => l.trim() !== '');\n\nconsole.log('=== TEXTE OCR EXTRAIT ===');\nconsole.log(fullText);\nconsole.log(`Total: ${lines.length} lignes, ${fullText.length} caractères`);\nconsole.log('========================');\n\n// Récupérer les métadonnées depuis le noeud précédent\nconst prevNode = $('🔄 Base64 + Requête Vision').item.json;\n\n// Construire le prompt Groq\nconst systemPrompt = `Tu es un assistant spécialisé dans l'extraction de données de fiches clients pour un salon de tatouage/piercing français.\nTu reçois du texte extrait par OCR d'une fiche manuscrite ou imprimée.\nTu dois extraire les informations et retourner UNIQUEMENT un objet JSON valide, sans markdown, sans explication.`;\n\nconst userPrompt = `Extrait les informations de cette fiche client et retourne UNIQUEMENT un JSON valide (sans balises markdown ni explication):\n\n{\n  \"prenom\": \"...\",\n  \"nom\": \"...\",\n  \"telephone\": \"...\",\n  \"email\": \"...\",\n  \"age\": 0,\n  \"adresse\": \"...\"\n}\n\nRègles IMPORTANTES:\n- telephone: supprimer TOUS espaces/tirets/points/parenthèses → format 0XXXXXXXXX ou +33XXXXXXXXX\n- age: nombre entier uniquement, null si absent ou illisible\n- email: tout en minuscules, null si absent\n- prenom/nom: capitaliser la première lettre\n- adresse: ligne complète (numéro + rue + ville + CP si présents), null si absente\n- Si un champ est absent, illisible ou ambigu: mettre null\n- Retourner SEULEMENT le JSON, rien d'autre\n\nTexte OCR de la fiche piercing:\n---\n${fullText}\n---`;\n\nconst groqRequest = JSON.stringify({\n  model: 'llama3-70b-8192',\n  messages: [\n    { role: 'system', content: systemPrompt },\n    { role: 'user', content: userPrompt }\n  ],\n  temperature: 0.05,\n  max_tokens: 600,\n  response_format: { type: 'json_object' }\n});\n\nreturn [{\n  json: {\n    ocr_text: fullText,\n    ocr_lines: lines,\n    ocr_char_count: fullText.length,\n    groq_request: groqRequest,\n    chat_id: prevNode.chat_id,\n    telegram_user: prevNode.telegram_user\n  }\n}];"
+      }
+    },
+    {
+      "id": "n11-groq",
+      "name": "🤖 Groq AI: Extraire Donnees",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [2360, 400],
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 2000,
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.groq.com/openai/v1/chat/completions",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $vars.GROQ_API_KEY }}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "json",
+        "body": "={{ $json.groq_request }}",
+        "options": {}
+      },
+      "notes": "SETUP: Ajouter variable n8n GROQ_API_KEY dans Settings > Variables\nGratuit sur console.groq.com - Modèle: llama3-70b-8192"
+    },
+    {
+      "id": "n12-parse",
+      "name": "🧹 Parser et Nettoyer Donnees",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [2600, 400],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// ===== PARSE RÉPONSE GROQ + NETTOYAGE DONNÉES =====\nconst item = $input.all()[0];\nconst groqResponse = item.json;\n\n// Vérifier la réponse Groq\nif (!groqResponse.choices || !groqResponse.choices[0]) {\n  throw new Error('❌ Réponse Groq invalide: ' + JSON.stringify(groqResponse));\n}\n\nlet rawContent = groqResponse.choices[0].message.content;\nconsole.log('Réponse Groq brute:', rawContent);\n\n// Nettoyer les balises markdown si présentes malgré le mode json_object\nrawContent = rawContent.trim();\nif (rawContent.startsWith('```')) {\n  rawContent = rawContent\n    .replace(/^```json\\s*/i, '')\n    .replace(/^```\\s*/i, '')\n    .replace(/\\s*```$/i, '')\n    .trim();\n}\n\n// Parser le JSON\nlet data;\ntry {\n  data = JSON.parse(rawContent);\n} catch(e) {\n  // Tenter extraction JSON avec regex\n  const jsonMatch = rawContent.match(/\\{[\\s\\S]*\\}/);\n  if (jsonMatch) {\n    try {\n      data = JSON.parse(jsonMatch[0]);\n    } catch(e2) {\n      throw new Error('❌ Impossible de parser JSON Groq: ' + rawContent.substring(0, 300));\n    }\n  } else {\n    throw new Error('❌ Pas de JSON dans la réponse Groq: ' + rawContent.substring(0, 300));\n  }\n}\n\n// ===== NETTOYAGE TÉLÉPHONE =====\nif (data.telephone && data.telephone !== null) {\n  let tel = String(data.telephone)\n    .replace(/[\\s\\-\\.\\(\\)\\/\\+]/g, '') // Supprimer séparateurs\n    .replace(/^0033/, '0')             // 0033 → 0\n    .replace(/^33/, '0');              // 33 → 0 (sans le +)\n  \n  // Remettre le + si c'était un +33\n  if (String(data.telephone).trim().startsWith('+33')) {\n    tel = '+33' + tel.substring(1);\n  }\n  \n  data.telephone = tel;\n  \n  // Vérifier format français mobile (06/07)\n  if (tel.match(/^0[67][0-9]{8}$/)) {\n    data.telephone_type = 'mobile_fr';\n  } else if (tel.match(/^0[1-9][0-9]{8}$/)) {\n    data.telephone_type = 'fixe_fr';\n  } else if (tel.match(/^\\+33[0-9]{9}$/)) {\n    data.telephone_type = 'international_fr';\n  } else {\n    data.telephone_type = 'format_inconnu';\n    console.warn('⚠️ Format téléphone non standard:', tel);\n  }\n}\n\n// ===== NETTOYAGE EMAIL =====\nif (data.email && data.email !== null) {\n  data.email = String(data.email).toLowerCase().trim();\n  if (!data.email.match(/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/)) {\n    console.warn('⚠️ Format email suspect:', data.email);\n    data.email_warning = true;\n  }\n}\n\n// ===== NETTOYAGE NOM/PRÉNOM =====\nconst capitalizeFirst = (str) => {\n  if (!str) return str;\n  return String(str).trim().replace(/\\b\\w/g, c => c.toUpperCase());\n};\nif (data.prenom) data.prenom = capitalizeFirst(data.prenom);\nif (data.nom) data.nom = capitalizeFirst(data.nom);\nif (data.adresse) data.adresse = String(data.adresse).trim();\n\n// ===== NETTOYAGE ÂGE =====\nif (data.age !== null && data.age !== undefined) {\n  data.age = parseInt(data.age);\n  if (isNaN(data.age)) {\n    data.age = null;\n  } else if (data.age < 0 || data.age > 120) {\n    console.warn('⚠️ Age hors plage:', data.age);\n    data.age = null;\n  }\n}\n\n// ===== ALERTE MINEUR =====\ndata.alerte_mineur = (data.age !== null && !isNaN(data.age) && data.age < 18);\nif (data.alerte_mineur) {\n  console.warn('⚠️ ALERTE: CLIENT MINEUR - Age:', data.age);\n}\n\n// ===== RÉCUPÉRER MÉTADONNÉES DEPUIS NOEUD OCR =====\nconst ocrNode = $('📝 Texte OCR + Requête Groq').item.json;\n\n// ===== MÉTADONNÉES WORKFLOW =====\ndata.date_extraction = new Date().toISOString().split('T')[0];\ndata.source = 'fiche_piercing';\ndata.chat_id = ocrNode.chat_id;\ndata.telegram_user = ocrNode.telegram_user;\ndata.ocr_text_preview = (ocrNode.ocr_text || '').substring(0, 300);\ndata.ocr_char_count = ocrNode.ocr_char_count;\ndata.workflow_timestamp = new Date().toISOString();\ndata.statut = 'Nouveau';\n\nconsole.log('✅ Données nettoyées:', JSON.stringify({\n  prenom: data.prenom,\n  nom: data.nom,\n  telephone: data.telephone,\n  email: data.email,\n  age: data.age,\n  alerte_mineur: data.alerte_mineur\n}, null, 2));\n\nreturn [{ json: data }];"
+      }
+    },
+    {
+      "id": "n13-airtable-search",
+      "name": "🔎 Airtable: Chercher Doublon",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [2840, 400],
+      "parameters": {
+        "method": "GET",
+        "url": "=https://api.airtable.com/v0/{{ $vars.AIRTABLE_BASE_ID }}/Prospects",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "filterByFormula",
+              "value": "=OR({Téléphone}='{{ $json.telephone }}',{Email}='{{ $json.email }}')"
+            },
+            {
+              "name": "maxRecords",
+              "value": "1"
+            }
+          ]
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $vars.AIRTABLE_PAT }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "notes": "SETUP: Variables n8n → AIRTABLE_BASE_ID (depuis l'URL Airtable) + AIRTABLE_PAT (Personal Access Token)"
+    },
+    {
+      "id": "n14-if-duplicate",
+      "name": "🔄 IF: Doublon?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [3080, 400],
+      "parameters": {
+        "conditions": {
+          "number": [
+            {
+              "value1": "={{ ($json.records || []).length }}",
+              "operation": "larger",
+              "value2": 0
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "n15-duplicate-msg",
+      "name": "⚠️ Notif Doublon",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [3320, 600],
+      "parameters": {
+        "resource": "message",
+        "operation": "sendMessage",
+        "chatId": "={{ $('🧹 Parser et Nettoyer Donnees').item.json.chat_id }}",
+        "text": "=⚠️ <b>DOUBLON DÉTECTÉ</b>\n\n👤 <b>{{ $('🧹 Parser et Nettoyer Donnees').item.json.prenom }} {{ $('🧹 Parser et Nettoyer Donnees').item.json.nom }}</b> est déjà dans Airtable.\n\n📱 Tél: <code>{{ $('🧹 Parser et Nettoyer Donnees').item.json.telephone }}</code>\n📧 Email: <code>{{ $('🧹 Parser et Nettoyer Donnees').item.json.email }}</code>\n\n🚫 Pas d'ajout effectué.",
+        "additionalFields": {
+          "parse_mode": "HTML"
+        }
+      },
+      "credentials": {
+        "telegramApi": {
+          "id": "REPLACE_WITH_YOUR_TELEGRAM_CRED_ID",
+          "name": "EnzoTattoo Telegram Bot"
+        }
+      }
+    },
+    {
+      "id": "n16-airtable-create",
+      "name": "✅ Airtable: Creer Prospect",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [3320, 400],
+      "parameters": {
+        "method": "POST",
+        "url": "=https://api.airtable.com/v0/{{ $vars.AIRTABLE_BASE_ID }}/Prospects",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $vars.AIRTABLE_PAT }}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "json",
+        "body": "={{ JSON.stringify({\"fields\": {\"Prénom\": $('🧹 Parser et Nettoyer Donnees').item.json.prenom,\"Nom\": $('🧹 Parser et Nettoyer Donnees').item.json.nom,\"Téléphone\": $('🧹 Parser et Nettoyer Donnees').item.json.telephone,\"Email\": $('🧹 Parser et Nettoyer Donnees').item.json.email,\"Âge\": $('🧹 Parser et Nettoyer Donnees').item.json.age,\"Adresse\": $('🧹 Parser et Nettoyer Donnees').item.json.adresse,\"Date Extraction\": $('🧹 Parser et Nettoyer Donnees').item.json.date_extraction,\"Source\": \"fiche_piercing\",\"Statut\": \"Nouveau\",\"Alerte Mineur\": $('🧹 Parser et Nettoyer Donnees').item.json.alerte_mineur || false,\"OCR Brut\": $('🧹 Parser et Nettoyer Donnees').item.json.ocr_text_preview,\"Type Téléphone\": $('🧹 Parser et Nettoyer Donnees').item.json.telephone_type}}) }}",
+        "options": {}
+      }
+    },
+    {
+      "id": "n17-telegram-success",
+      "name": "📬 Telegram: Confirmation Succes",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [3560, 400],
+      "parameters": {
+        "resource": "message",
+        "operation": "sendMessage",
+        "chatId": "={{ $('🧹 Parser et Nettoyer Donnees').item.json.chat_id }}",
+        "text": "=✅ <b>NOUVEAU PROSPECT AJOUTÉ!</b>\n\n👤 <b>{{ $('🧹 Parser et Nettoyer Donnees').item.json.prenom }} {{ $('🧹 Parser et Nettoyer Donnees').item.json.nom }}</b>\n📱 <code>{{ $('🧹 Parser et Nettoyer Donnees').item.json.telephone }}</code>\n📧 {{ $('🧹 Parser et Nettoyer Donnees').item.json.email || '—' }}\n🎂 {{ $('🧹 Parser et Nettoyer Donnees').item.json.age ? $('🧹 Parser et Nettoyer Donnees').item.json.age + ' ans' : 'Âge non renseigné' }}\n📍 {{ $('🧹 Parser et Nettoyer Donnees').item.json.adresse || 'Adresse non renseignée' }}\n\n{{ $('🧹 Parser et Nettoyer Donnees').item.json.alerte_mineur ? '⚠️ <b>ATTENTION: CLIENT MINEUR!</b>\\n' : '' }}🗓️ Extrait le: {{ $('🧹 Parser et Nettoyer Donnees').item.json.date_extraction }}\n📊 Ajouté → Airtable CRM_EnzoTattoo\n💬 WhatsApp envoyé ✓",
+        "additionalFields": {
+          "parse_mode": "HTML"
+        }
+      },
+      "credentials": {
+        "telegramApi": {
+          "id": "REPLACE_WITH_YOUR_TELEGRAM_CRED_ID",
+          "name": "EnzoTattoo Telegram Bot"
+        }
+      }
+    },
+    {
+      "id": "n18-whatsapp",
+      "name": "💬 WhatsApp: Message Bienvenue",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [3800, 400],
+      "parameters": {
+        "method": "POST",
+        "url": "=https://graph.facebook.com/v18.0/{{ $vars.WHATSAPP_PHONE_NUMBER_ID }}/messages",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $vars.WHATSAPP_TOKEN }}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "json",
+        "body": "={{ JSON.stringify({\"messaging_product\": \"whatsapp\",\"recipient_type\": \"individual\",\"to\": ($('🧹 Parser et Nettoyer Donnees').item.json.telephone || '').replace(/^0/, '+33'),\"type\": \"text\",\"text\": {\"preview_url\": true,\"body\": \"Salut \" + ($('🧹 Parser et Nettoyer Donnees').item.json.prenom || 'toi') + \"! 🌟\\n\\nMerci d'être passé(e) chez EnzoTattoo à Fleury-les-Aubrais! 🎨\\n\\nTu veux prendre RDV pour ton prochain piercing? 😊\\n\\n👉 \" + ($vars.CALENDLY_URL || 'https://calendly.com/enzotattoo') + \"\\n\\nÀ très bientôt! ✨\"}}) }}",
+        "options": {
+          "continueOnFail": true
+        }
+      },
+      "notes": "SETUP: Variables n8n → WHATSAPP_TOKEN + WHATSAPP_PHONE_NUMBER_ID + CALENDLY_URL\ncontinueOnFail=true pour ne pas bloquer si WhatsApp échoue"
+    },
+    {
+      "id": "n19-prep-sheets",
+      "name": "🔧 Préparer Données Sheets",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [4040, 400],
+      "parameters": {
+        "mode": "manual",
+        "duplicateItem": false,
+        "assignments": {
+          "assignments": [
+            {
+              "id": "s-date",
+              "name": "Date",
+              "value": "={{ $('🧹 Parser et Nettoyer Donnees').item.json.workflow_timestamp }}",
+              "type": "string"
+            },
+            {
+              "id": "s-prenom",
+              "name": "Prénom",
+              "value": "={{ $('🧹 Parser et Nettoyer Donnees').item.json.prenom }}",
+              "type": "string"
+            },
+            {
+              "id": "s-nom",
+              "name": "Nom",
+              "value": "={{ $('🧹 Parser et Nettoyer Donnees').item.json.nom }}",
+              "type": "string"
+            },
+            {
+              "id": "s-tel",
+              "name": "Téléphone",
+              "value": "={{ $('🧹 Parser et Nettoyer Donnees').item.json.telephone }}",
+              "type": "string"
+            },
+            {
+              "id": "s-email",
+              "name": "Email",
+              "value": "={{ $('🧹 Parser et Nettoyer Donnees').item.json.email }}",
+              "type": "string"
+            },
+            {
+              "id": "s-age",
+              "name": "Âge",
+              "value": "={{ $('🧹 Parser et Nettoyer Donnees').item.json.age }}",
+              "type": "number"
+            },
+            {
+              "id": "s-adresse",
+              "name": "Adresse",
+              "value": "={{ $('🧹 Parser et Nettoyer Donnees').item.json.adresse }}",
+              "type": "string"
+            },
+            {
+              "id": "s-mineur",
+              "name": "Alerte Mineur",
+              "value": "={{ $('🧹 Parser et Nettoyer Donnees').item.json.alerte_mineur ? 'OUI ⚠️' : 'Non' }}",
+              "type": "string"
+            },
+            {
+              "id": "s-source",
+              "name": "Source",
+              "value": "fiche_piercing",
+              "type": "string"
+            },
+            {
+              "id": "s-statut",
+              "name": "Statut Airtable",
+              "value": "Ajouté ✅",
+              "type": "string"
+            },
+            {
+              "id": "s-ocr",
+              "name": "OCR Preview",
+              "value": "={{ $('🧹 Parser et Nettoyer Donnees').item.json.ocr_text_preview }}",
+              "type": "string"
+            },
+            {
+              "id": "s-tg-user",
+              "name": "Envoyé par",
+              "value": "={{ $('🧹 Parser et Nettoyer Donnees').item.json.telegram_user }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "n20-sheets",
+      "name": "📊 Google Sheets: Log",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.4,
+      "position": [4280, 400],
+      "parameters": {
+        "resource": "sheet",
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "={{ $vars.GOOGLE_SHEETS_ID }}",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Logs OCR",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [],
+          "schema": []
+        },
+        "options": {
+          "cellFormat": "USER_ENTERED"
+        }
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "REPLACE_WITH_YOUR_GOOGLE_SHEETS_CRED_ID",
+          "name": "EnzoTattoo Google Sheets"
+        }
+      },
+      "notes": "SETUP: Créer Google Sheet 'CRM_EnzoTattoo' avec feuille 'Logs OCR'\nColonnes: Date | Prénom | Nom | Téléphone | Email | Âge | Adresse | Alerte Mineur | Source | Statut Airtable | OCR Preview | Envoyé par"
+    }
+  ],
+  "connections": {
+    "📸 Telegram: Nouvelle Photo": {
+      "main": [
+        [
+          {
+            "node": "🔍 A une photo?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🔍 A une photo?": {
+      "main": [
+        [
+          {
+            "node": "📂 Extraire File ID Photo",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "❌ Pas de photo - Notif",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "📂 Extraire File ID Photo": {
+      "main": [
+        [
+          {
+            "node": "🔗 Telegram: getFile API",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🔗 Telegram: getFile API": {
+      "main": [
+        [
+          {
+            "node": "🌐 Construire URL Download",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🌐 Construire URL Download": {
+      "main": [
+        [
+          {
+            "node": "⬇️ Telecharger Photo Telegram",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "⬇️ Telecharger Photo Telegram": {
+      "main": [
+        [
+          {
+            "node": "🔄 Base64 + Requête Vision",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🔄 Base64 + Requête Vision": {
+      "main": [
+        [
+          {
+            "node": "👁️ Google Vision OCR",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "👁️ Google Vision OCR": {
+      "main": [
+        [
+          {
+            "node": "📝 Texte OCR + Requête Groq",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "📝 Texte OCR + Requête Groq": {
+      "main": [
+        [
+          {
+            "node": "🤖 Groq AI: Extraire Donnees",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🤖 Groq AI: Extraire Donnees": {
+      "main": [
+        [
+          {
+            "node": "🧹 Parser et Nettoyer Donnees",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🧹 Parser et Nettoyer Donnees": {
+      "main": [
+        [
+          {
+            "node": "🔎 Airtable: Chercher Doublon",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🔎 Airtable: Chercher Doublon": {
+      "main": [
+        [
+          {
+            "node": "🔄 IF: Doublon?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🔄 IF: Doublon?": {
+      "main": [
+        [
+          {
+            "node": "⚠️ Notif Doublon",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "✅ Airtable: Creer Prospect",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "✅ Airtable: Creer Prospect": {
+      "main": [
+        [
+          {
+            "node": "📬 Telegram: Confirmation Succes",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "📬 Telegram: Confirmation Succes": {
+      "main": [
+        [
+          {
+            "node": "💬 WhatsApp: Message Bienvenue",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "💬 WhatsApp: Message Bienvenue": {
+      "main": [
+        [
+          {
+            "node": "🔧 Préparer Données Sheets",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🔧 Préparer Données Sheets": {
+      "main": [
+        [
+          {
+            "node": "📊 Google Sheets: Log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner",
+    "errorWorkflow": ""
+  },
+  "meta": {
+    "templateCredsSetupCompleted": false,
+    "instanceId": "enzo-tattoo-ocr-crm-v1"
+  },
+  "pinData": {},
+  "tags": [
+    {"id": "tag-ocr", "name": "OCR"},
+    {"id": "tag-crm", "name": "CRM"},
+    {"id": "tag-piercing", "name": "Piercing"},
+    {"id": "tag-telegram", "name": "Telegram"}
+  ],
+  "versionId": "1.0.0"
+}
